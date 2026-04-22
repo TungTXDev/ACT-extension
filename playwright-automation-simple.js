@@ -1,6 +1,5 @@
 /**
  * Playwright Automation với Progress Tracking
- * Phiên bản dùng MutationObserver - không timeout mù
  */
 
 import { chromium } from 'playwright';
@@ -11,14 +10,11 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Load config
 let CONFIG;
 const configPath = path.join(__dirname, '../BE/playwright-config.json');
-
 try {
-    const configFile = fs.readFileSync(configPath, 'utf8');
-    CONFIG = JSON.parse(configFile);
-} catch (error) {
+    CONFIG = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+} catch {
     CONFIG = {
         playlistId: 'PL1CR4DWZUxNIcNN0wkHcw3TfePYDho5og',
         emails: ['user1@example.com', 'user2@example.com'],
@@ -30,224 +26,73 @@ try {
     };
 }
 
-// ─────────────────────────────────────────────
-// Progress Reporter
-// ─────────────────────────────────────────────
-
 class ProgressReporter {
-    constructor() {
-        this.totalSteps = 5;
-    }
-
-    report(data) {
-        console.log(`[PROGRESS] ${JSON.stringify(data)}`);
-    }
-
+    constructor() { this.totalSteps = 5; }
+    report(data) { console.log(`[PROGRESS] ${JSON.stringify(data)}`); }
     startStep(stepIndex, title, description = '') {
-        const progress = Math.round((stepIndex / this.totalSteps) * 100);
-        this.report({ stepIndex, step: title, status: 'process', description, progress, log: `🚀 Bắt đầu: ${title}` });
+        this.report({ stepIndex, step: title, status: 'process', description, progress: Math.round((stepIndex / this.totalSteps) * 100), log: `🚀 Bắt đầu: ${title}` });
     }
-
-    updateStep(stepIndex, description, log = null) {
-        const progress = Math.round((stepIndex / this.totalSteps) * 100);
-        this.report({ stepIndex, status: 'process', description, progress, log: log || description });
-    }
-
     completeStep(stepIndex, title, description = '') {
-        const progress = Math.round(((stepIndex + 1) / this.totalSteps) * 100);
-        this.report({ stepIndex, step: title, status: 'finish', description, progress, log: `✅ Hoàn thành: ${title}` });
+        this.report({ stepIndex, step: title, status: 'finish', description, progress: Math.round(((stepIndex + 1) / this.totalSteps) * 100), log: `✅ Hoàn thành: ${title}` });
     }
-
     errorStep(stepIndex, title, error) {
         this.report({ stepIndex, step: title, status: 'error', description: error, progress: Math.round((stepIndex / this.totalSteps) * 100), log: `❌ Lỗi: ${error}` });
     }
-
-    finish(successCount, failCount) {
-        this.report({ stepIndex: this.totalSteps - 1, status: 'finish', progress: 100, log: `🎉 Hoàn thành! Thành công: ${successCount}, Thất bại: ${failCount}` });
+    finish(s, f) {
+        this.report({ stepIndex: this.totalSteps - 1, status: 'finish', progress: 100, log: `🎉 Hoàn thành! Thành công: ${s}, Thất bại: ${f}` });
     }
-
-    log(message) {
-        this.report({ log: message });
-    }
+    log(msg) { this.report({ log: msg }); }
 }
 
-// ─────────────────────────────────────────────
-// Scroll Helpers
-// ─────────────────────────────────────────────
-
-async function scrollToTop(page, waitMs = 800) {
-    await page.evaluate(() => {
-        window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
-        return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    });
+async function scrollToTop(page, waitMs = 600) {
+    await page.evaluate(() => window.scrollTo({ top: 0, left: 0, behavior: 'instant' }));
     await page.waitForTimeout(waitMs);
 }
 
-// ─────────────────────────────────────────────
-// MutationObserver Helpers
-// ─────────────────────────────────────────────
-
-/**
- * Inject MutationObserver vào page, lắng nghe cho đến khi
- * selector xuất hiện visible thì set window[flagName] = true
- */
-async function injectObserver(page, flagName, selector) {
-    await page.evaluate(({ flagName, selector }) => {
-        // Reset flag và cleanup observer cũ nếu có
-        window[flagName] = false;
-        if (window[flagName + '_observer']) {
-            window[flagName + '_observer'].disconnect();
-            delete window[flagName + '_observer'];
-        }
-
-        // Check ngay nếu element đã có sẵn
-        const existing = [...document.querySelectorAll(selector)]
-            .filter(el => el.offsetParent !== null)[0];
-        if (existing) {
-            window[flagName] = true;
-            return;
-        }
-
-        // Chưa có thì observe DOM changes
-        const observer = new MutationObserver(() => {
-            const el = [...document.querySelectorAll(selector)]
-                .filter(el => el.offsetParent !== null)[0];
-            if (el) {
-                window[flagName] = true;
-                observer.disconnect();
-                delete window[flagName + '_observer'];
-            }
-        });
-
-        observer.observe(document.body, {
-            childList: true,
-            subtree: true,
-            attributes: true,
-            attributeFilter: ['style', 'class']
-        });
-
-        window[flagName + '_observer'] = observer;
-    }, { flagName, selector });
+async function hardResetUI(page) {
+    for (let i = 0; i < 3; i++) {
+        try { await page.keyboard.press('Escape'); } catch (_) { }
+        await page.waitForTimeout(150);
+    }
+    await page.evaluate(() => {
+        ['tp-yt-iron-overlay-backdrop', 'ytcp-video-section-dialog',
+            'ytcp-privacy-settings-dialog', 'ytcp-video-visibility-edit-popup']
+            .forEach(sel => document.querySelectorAll(sel).forEach(el => el.remove()));
+    });
+    await page.waitForTimeout(600);
 }
 
-/**
- * Chờ flag được set true bởi MutationObserver, rồi reset
- */
-async function waitForFlag(page, flagName, timeout = 15000) {
+async function waitVisible(page, selector, timeout = 15000) {
     await page.waitForFunction(
-        (flag) => window[flag] === true,
-        flagName,
-        { timeout }
+        (sel) => !!([...document.querySelectorAll(sel)].find(e => e.offsetParent !== null)),
+        selector, { timeout }
     );
-    await page.evaluate((flagName) => {
-        if (window[flagName + '_observer']) {
-            window[flagName + '_observer'].disconnect();
-            delete window[flagName + '_observer'];
-        }
-        window[flagName] = false;
-    }, flagName);
 }
 
-/**
- * Click element visible đầu tiên khớp selector
- * Bỏ qua các element cũ ẩn còn sót trong DOM
- */
-async function clickVisible(page, selector) {
-    await page.evaluate((selector) => {
-        const el = [...document.querySelectorAll(selector)]
-            .filter(el => el.offsetParent !== null)[0];
-        if (el) el.click();
-        else throw new Error(`Không tìm thấy element visible: ${selector}`);
+async function safeClick(page, selector, timeout = 15000) {
+    await waitVisible(page, selector, timeout);
+    await page.evaluate(() =>
+        document.querySelectorAll('tp-yt-iron-overlay-backdrop').forEach(el => el.remove())
+    );
+    await page.evaluate((sel) => {
+        const el = [...document.querySelectorAll(sel)].find(e => e.offsetParent !== null);
+        if (!el) throw new Error(`safeClick: không tìm thấy "${sel}"`);
+        el.click();
     }, selector);
 }
 
-/**
- * Dọn sạch toàn bộ panel/dialog cũ còn trong DOM
- */
-async function hardResetUI(page) {
-    await page.evaluate(() => {
-        // remove tất cả dialog/overlay
-        document.querySelectorAll(`
-            tp-yt-iron-overlay-backdrop,
-            ytcp-video-section-dialog,
-            ytcp-privacy-settings-dialog
-        `).forEach(el => el.remove());
-
-        // reset observer
-        Object.keys(window)
-            .filter(k => k.includes('__'))
-            .forEach(k => delete window[k]);
-    });
-
-    // spam ESC để chắc chắn đóng UI
-    for (let i = 0; i < 3; i++) {
-        try { await page.keyboard.press('Escape'); } catch (_) { }
-        await page.waitForTimeout(200);
-    }
-
-    await page.waitForTimeout(500);
-}
-
-async function retry(fn, retries = 3, delay = 1000) {
+async function retry(fn, retries = 3, delay = 1500) {
     let lastError;
     for (let i = 0; i < retries; i++) {
-        try {
-            return await fn();
-        } catch (err) {
+        try { return await fn(); }
+        catch (err) {
             lastError = err;
             console.log(`🔁 Retry ${i + 1}/${retries}: ${err.message}`);
-            await new Promise(res => setTimeout(res, delay));
+            await new Promise(r => setTimeout(r, delay));
         }
     }
     throw lastError;
 }
-
-async function safeClick(page, selector) {
-    await retry(async () => {
-
-        // chờ overlay biến mất
-        await page.evaluate(() => {
-            document.querySelectorAll('tp-yt-iron-overlay-backdrop')
-                .forEach(el => el.remove());
-        });
-
-        const success = await page.evaluate((selector) => {
-            const el = [...document.querySelectorAll(selector)]
-                .find(el => el.offsetParent !== null);
-            if (!el) return false;
-            el.click();
-            return true;
-        }, selector);
-
-        if (!success) throw new Error(`Không click được: ${selector}`);
-    });
-}
-
-async function waitVisible(page, selector, timeout = 15000) {
-    await page.waitForFunction((selector) => {
-        const el = [...document.querySelectorAll(selector)]
-            .find(el => el.offsetParent !== null);
-        return !!el;
-    }, selector, { timeout });
-}
-
-async function waitNoOverlay(page) {
-    await page.waitForFunction(() => {
-        const backdrop = document.querySelector('tp-yt-iron-overlay-backdrop.opened');
-        return !backdrop;
-    }, { timeout: 10000 });
-}
-
-async function removeOverlay(page) {
-    await page.evaluate(() => {
-        document.querySelectorAll('tp-yt-iron-overlay-backdrop')
-            .forEach(el => el.remove());
-    });
-}
-
-// ─────────────────────────────────────────────
-// Main Automation Class
-// ─────────────────────────────────────────────
 
 class YouTubeAutomation {
     constructor(config) {
@@ -259,80 +104,57 @@ class YouTubeAutomation {
 
     async init() {
         this.progress.startStep(0, 'Khởi tạo', 'Đang khởi động browser...');
-        try {
-            this.browser = await chromium.launchPersistentContext(
-                `${this.config.chromeUserDataDir}\\${this.config.chromeProfileName}`,
-                {
-                    channel: 'chrome',
-                    headless: false,
-                    slowMo: this.config.slowMo,
-                    viewport: { width: 1280, height: 720 },
-                    args: ['--disable-blink-features=AutomationControlled']
-                }
-            );
-            this.page = this.browser.pages()[0] || await this.browser.newPage();
-            this.progress.completeStep(0, 'Khởi tạo', 'Browser đã sẵn sàng');
-        } catch (error) {
-            this.progress.errorStep(0, 'Khởi tạo', error.message);
-            throw error;
-        }
+        this.browser = await chromium.launchPersistentContext(
+            `${this.config.chromeUserDataDir}\\${this.config.chromeProfileName}`,
+            { channel: 'chrome', headless: false, slowMo: this.config.slowMo, viewport: { width: 1280, height: 720 }, args: ['--disable-blink-features=AutomationControlled'] }
+        );
+        this.page = this.browser.pages()[0] || await this.browser.newPage();
+        this.progress.completeStep(0, 'Khởi tạo', 'Browser đã sẵn sàng');
     }
 
     async navigateToPlaylist() {
         this.progress.startStep(1, 'Điều hướng', 'Đang mở trang playlist...');
-        const url = `https://studio.youtube.com/playlist/${this.config.playlistId}/videos`;
-        await this.page.goto(url, { waitUntil: 'networkidle' });
-        await this.page.evaluate(() => {
-            document.documentElement.style.overflowY = 'scroll';
-        });
+        await this.page.goto(`https://studio.youtube.com/playlist/${this.config.playlistId}/videos`, { waitUntil: 'networkidle' });
         this.progress.completeStep(1, 'Điều hướng', 'Đã vào trang playlist');
     }
 
     async checkLogin() {
         this.progress.log('🔐 Kiểm tra đăng nhập...');
         await this.page.waitForTimeout(1000);
-        const currentUrl = this.page.url();
-        if (currentUrl.includes('accounts.google.com') || currentUrl.includes('login')) {
-            this.progress.log('⚠️ Chưa đăng nhập! Vui lòng đăng nhập...');
+        const url = this.page.url();
+        if (url.includes('accounts.google.com') || url.includes('login')) {
             await this.page.waitForURL('**/studio.youtube.com/**', { timeout: 300000 });
-            this.progress.log('✅ Đã đăng nhập thành công!');
-        } else {
-            this.progress.log('✅ Đã đăng nhập');
         }
+        this.progress.log('✅ Đã đăng nhập');
     }
 
     async getPrivateVideos() {
         this.progress.startStep(2, 'Xử lý videos', 'Đang tìm videos private...');
-
         await this.page.waitForSelector('ytcp-video-row', { timeout: 10000 });
         await this.page.waitForTimeout(500);
 
-        this.progress.log('📜 Scroll để load hết videos...');
-        let previousCount = 0;
-        let scrollAttempts = 0;
-
-        while (scrollAttempts < 10) {
-            const currentCount = await this.page.$$eval('ytcp-video-row', rows => rows.length);
-            if (currentCount === previousCount) break;
-            previousCount = currentCount;
-            await this.page.evaluate(() => {
-                window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' });
-                return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-            });
+        let prev = 0, attempts = 0;
+        while (attempts < 10) {
+            const cur = await this.page.$$eval('ytcp-video-row', r => r.length);
+            if (cur === prev) break;
+            prev = cur;
+            await this.page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }));
             await this.page.waitForTimeout(600);
-            scrollAttempts++;
+            attempts++;
         }
 
-        const videos = await this.page.$$eval('ytcp-video-row', (rows) => {
-            return Array.from(rows).map((row, index) => {
-                const labelSpan = row.querySelector('span.label-span.style-scope.ytcp-video-row');
-                const visibilityText = labelSpan ? labelSpan.textContent.trim() : '';
-                const isPrivate = visibilityText === 'Riêng tư' || visibilityText === 'Private';
-                const titleElement = row.querySelector('[id*="video-title"]');
-                const title = titleElement ? titleElement.textContent.trim() : `Video ${index + 1}`;
-                return { index, title, isPrivate, visibilityText };
-            });
-        });
+        const videos = await this.page.$$eval('ytcp-video-row', rows =>
+            rows.map((row, i) => {
+                const label = row.querySelector('span.label-span.style-scope.ytcp-video-row');
+                const vis = label ? label.textContent.trim() : '';
+                const titleEl = row.querySelector('[id*="video-title"]');
+                return {
+                    index: i,
+                    title: titleEl ? titleEl.textContent.trim() : `Video ${i + 1}`,
+                    isPrivate: vis === 'Riêng tư' || vis === 'Private',
+                };
+            })
+        );
 
         const privateVideos = videos.filter(v => v.isPrivate);
         this.progress.completeStep(2, 'Xử lý videos', `Tìm thấy ${privateVideos.length} videos private`);
@@ -340,87 +162,121 @@ class YouTubeAutomation {
         return privateVideos;
     }
 
-    async processVideo(videoIndex, videoTitle, currentVideoNum, totalVideos) {
+    async findRow(videoTitle) {
+        await this.page.waitForSelector('ytcp-video-row', { timeout: 10000 });
+        return this.page.evaluate((title) => {
+            const row = [...document.querySelectorAll('ytcp-video-row')]
+                .find(r => r.querySelector('[id*="video-title"]')?.textContent.trim() === title);
+            if (!row) return false;
+            row.scrollIntoView({ behavior: 'instant', block: 'center' });
+            return true;
+        }, videoTitle);
+    }
+
+    async processVideo(videoTitle, num, total) {
         return await retry(async () => {
+            this.progress.log(`🎬 Video ${num}/${total}: ${videoTitle}`);
 
-            this.progress.log(`🎬 Video ${currentVideoNum}/${totalVideos}: ${videoTitle}`);
+            await hardResetUI(this.page);
+            await scrollToTop(this.page, 500);
 
-            // luôn lấy DOM mới
-            const videoRows = await this.page.$$('ytcp-video-row');
-            const videoRow = videoRows[videoIndex];
-            if (!videoRow) throw new Error('Không tìm thấy video row');
+            // STEP 1 — Tìm row
+            const found = await this.findRow(videoTitle);
+            if (!found) throw new Error(`Không tìm thấy row: "${videoTitle}"`);
+            await this.page.waitForTimeout(400);
 
-            await videoRow.scrollIntoViewIfNeeded();
-            await this.page.waitForTimeout(500);
+            // STEP 2 — Click visibility button
+            const clicked = await this.page.evaluate((title) => {
+                const row = [...document.querySelectorAll('ytcp-video-row')]
+                    .find(r => r.querySelector('[id*="video-title"]')?.textContent.trim() === title);
+                if (!row) return 'no-row';
+                const btn = row.querySelector('div.icon-text-edit-triangle-wrap.editable')
+                    || row.querySelector('span.label-span');
+                if (!btn) return 'no-target';
+                btn.click();
+                return btn.tagName;
+            }, videoTitle);
+            if (clicked === 'no-row' || clicked === 'no-target')
+                throw new Error(`Click visibility thất bại: ${clicked}`);
 
-            // ───────── STEP 1: mở visibility panel ─────────
-            const editableDiv = await videoRow.$('div.icon-text-edit-triangle-wrap.editable');
-            if (editableDiv) {
-                await editableDiv.click();
+            await this.page.waitForTimeout(1200);
+
+            // STEP 3 — Detect UI state và click đúng nút
+            // YouTube hiển thị 2 trường hợp:
+            //   TH1: "Chỉnh sửa"     → video chưa có email → click để mở form
+            //   TH2: "Chia sẻ riêng tư" → video đã có email → click để mở form
+            const uiState = await this.page.evaluate(() => {
+                const visible = (sel) => [...document.querySelectorAll(sel)]
+                    .find(e => e.offsetParent !== null);
+                return {
+                    hasEditBtn: !!visible('button[aria-label="Chỉnh sửa"]'),
+                    hasShareBtn: !!visible('button[aria-label="Chia sẻ riêng tư"]'),
+                    hasEmailInput: !!visible('input[aria-label="Người được mời"]'),
+                };
+            });
+
+            console.log(`  [STEP 3] UI state:`, JSON.stringify(uiState));
+
+            if (uiState.hasEditBtn) {
+                // Video chưa có email — flow bình thường
+                await safeClick(this.page, 'button[aria-label="Chỉnh sửa"]');
+                console.log('  [STEP 3] ✅ Clicked Chỉnh sửa');
+            } else if (uiState.hasShareBtn) {
+                // Video đã có email → click "Chia sẻ riêng tư" để mở form thêm email
+                await safeClick(this.page, 'button[aria-label="Chia sẻ riêng tư"]');
+                console.log('  [STEP 3] ✅ Clicked Chia sẻ riêng tư');
+            } else if (uiState.hasEmailInput) {
+                // Form đã mở sẵn
+                console.log('  [STEP 3] ℹ️ Form đã mở sẵn');
             } else {
-                const privateSpan = await videoRow.$('span.label-span');
-                if (privateSpan) await privateSpan.click();
-                else throw new Error('Không click được visibility');
+                throw new Error('Không tìm thấy nút mở form email (Chỉnh sửa / Chia sẻ riêng tư)');
             }
 
-            // chờ nút "Chỉnh sửa"
-            await waitVisible(this.page, 'button[aria-label="Chỉnh sửa"]');
-
-            // ───────── STEP 2: mở form email ─────────
-            await safeClick(this.page, 'button[aria-label="Chỉnh sửa"]');
-
+            // STEP 4 — Chờ input email
             await waitVisible(this.page, 'input[aria-label="Người được mời"]');
+            console.log('  [STEP 4] ✅ Input email visible');
 
-            // ───────── STEP 3: nhập email ─────────
+            // STEP 5 — Nhập email
             for (const email of this.config.emails) {
-
                 await this.page.evaluate((email) => {
                     const input = [...document.querySelectorAll('input[aria-label="Người được mời"]')]
                         .find(el => el.offsetParent !== null);
-
                     if (!input) throw new Error('Không tìm thấy input email');
-
                     input.focus();
-
-                    const setter = Object.getOwnPropertyDescriptor(
-                        window.HTMLInputElement.prototype,
-                        'value'
-                    ).set;
-
-                    setter.call(input, email);
-
+                    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')
+                        .set.call(input, email);
                     input.dispatchEvent(new Event('input', { bubbles: true }));
                     input.dispatchEvent(new Event('change', { bubbles: true }));
                 }, email);
-
-                // hành vi user thật
                 await this.page.keyboard.press('Enter');
-                await this.page.keyboard.press('Tab'); // 🔥 bắt buộc để confirm chip
-
+                await this.page.keyboard.press('Tab');
                 await this.page.waitForTimeout(500);
-
                 this.progress.log(`  ✅ ${email}`);
             }
 
-            // ───────── STEP 4: click Xong ─────────
+            // STEP 6 — Click Xong
             await safeClick(this.page, 'button[aria-label="Xong"]');
+            console.log('  [STEP 6] ✅ Xong');
 
-            // ───────── STEP 5: chờ và click Lưu ─────────
+            // STEP 7 — Click Lưu
             await waitVisible(this.page, 'button[aria-label="Lưu"]:not([disabled])');
-
             await safeClick(this.page, 'button[aria-label="Lưu"]:not([disabled])');
-            await this.page.waitForTimeout(800);
-            // ───────── STEP 6: chờ dialog đóng thật ─────────
+            console.log('  [STEP 7] ✅ Lưu');
+
+            // STEP 8 — Chờ dialog đóng
             await this.page.waitForFunction(() => {
                 const dlg = document.querySelector('ytcp-privacy-settings-dialog');
                 return !dlg || dlg.offsetParent === null;
             }, { timeout: 15000 });
+            console.log('  [STEP 8] ✅ Dialog đóng');
+
+            await this.page.waitForSelector('ytcp-video-row', { timeout: 10000 });
+            await this.page.waitForTimeout(800);
 
             this.progress.log(`  💾 Done`);
-
             return true;
 
-        }, 3);
+        }, 3, 1500);
     }
 
     async run() {
@@ -430,7 +286,6 @@ class YouTubeAutomation {
             await this.checkLogin();
 
             const privateVideos = await this.getPrivateVideos();
-
             if (privateVideos.length === 0) {
                 this.progress.log('ℹ️ Không có video private nào');
                 this.progress.finish(0, 0);
@@ -438,35 +293,23 @@ class YouTubeAutomation {
             }
 
             this.progress.startStep(3, 'Thêm emails', `Bắt đầu xử lý ${privateVideos.length} videos...`);
-
-            let successCount = 0;
-            let failCount = 0;
+            let ok = 0, fail = 0;
 
             for (let i = 0; i < privateVideos.length; i++) {
                 const video = privateVideos[i];
-                const success = await this.processVideo(
-                    video.index,
-                    video.title,
-                    i + 1,
-                    privateVideos.length
-                );
-
-                if (success) successCount++;
-                else failCount++;
-
-                // Dọn sạch state sau mỗi video
-                try { await this.page.keyboard.press('Escape'); } catch (_) { }
-                await this.page.waitForTimeout(500);
+                try {
+                    await this.processVideo(video.title, i + 1, privateVideos.length);
+                    ok++;
+                } catch (err) {
+                    this.progress.log(`  ❌ "${video.title}": ${err.message}`);
+                    fail++;
+                }
                 await hardResetUI(this.page);
-
-                // Delay tự nhiên rồi scroll về đầu
-                await this.page.waitForTimeout(1500);
-                await scrollToTop(this.page, 800);
-                await this.page.waitForTimeout(1000);
+                await scrollToTop(this.page, 500);
             }
 
             this.progress.completeStep(3, 'Thêm emails', `Đã xử lý ${privateVideos.length} videos`);
-            this.progress.finish(successCount, failCount);
+            this.progress.finish(ok, fail);
 
         } catch (error) {
             this.progress.errorStep(4, 'Hoàn thành', error.message);
@@ -479,6 +322,4 @@ class YouTubeAutomation {
     }
 }
 
-// Run automation
-const automation = new YouTubeAutomation(CONFIG);
-automation.run();
+new YouTubeAutomation(CONFIG).run();
